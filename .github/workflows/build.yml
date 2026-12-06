@@ -30,9 +30,9 @@ jobs:
         run: python3 KalyxBassRig/scripts/dsp_prototype.py
 
   build-linux:
-    name: Build Linux (VST3, LV2, CLAP, Standalone)
+    name: Build Linux (VST3, LV2, CLAP, Standalone - Ubuntu 22.04 / glibc 2.35)
     needs: dsp-prototype-validation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -42,6 +42,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential \
+            g++-12 \
             cmake \
             ninja-build \
             pkg-config \
@@ -57,13 +58,26 @@ jobs:
 
       - name: Configure & Build KalyxHybridConsole (Release)
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12
           cmake --build build --config Release -j $(nproc)
 
       - name: Configure & Build KalyxBassRig (Release)
         run: |
-          cmake -S KalyxBassRig -B KalyxBassRig/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S KalyxBassRig -B KalyxBassRig/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12
           cmake --build KalyxBassRig/build --config Release -j $(nproc)
+
+      - name: Verify GLIBC <= 2.35 compatibility
+        run: |
+          for so in \
+            "build/KalyxHybridConsole_artefacts/Release/VST3/Kalyx Hybrid Console.vst3/Contents/x86_64-linux/Kalyx Hybrid Console.so" \
+            "KalyxBassRig/build/KalyxBassRig_artefacts/Release/VST3/Kalyx Bass Rig.vst3/Contents/x86_64-linux/Kalyx Bass Rig.so"; do
+            echo "Checking $so ..."
+            if objdump -T "$so" | grep -E "GLIBC_2\.(3[6-9]|[4-9][0-9])"; then
+              echo "ERROR: $so requires GLIBC > 2.35!"
+              exit 1
+            fi
+          done
+          echo "OK: All Linux VST3 binaries require GLIBC <= 2.35"
 
       - name: Upload KalyxHybridConsole Linux Artifacts
         uses: actions/upload-artifact@v4
