@@ -120,6 +120,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout KalyxHybridConsoleProcessor:
         addBool(ParamIDs::slotAutogainId(s),
                 "Slot " + juce::String::charToString(static_cast<juce::juce_wchar>('A' + s)) + " Auto-Gain",
                 false);
+        addBool(ParamIDs::slotExtScId(s),
+                "Slot " + juce::String::charToString(static_cast<juce::juce_wchar>('A' + s)) + " Ext Sidechain",
+                false);
+        addLinFloat(ParamIDs::slotLookaheadId(s),
+                    "Slot " + juce::String::charToString(static_cast<juce::juce_wchar>('A' + s)) + " Look-Ahead",
+                    0.0f, 10.0f, 0.5f, 0.0f, " ms");
 
         const auto defaults = kalyx::core::ModuleRegistry::getDefaultParamsForModule(
             static_cast<kalyx::core::SlotModuleId>(kDefaultSlotMods[s]));
@@ -176,9 +182,11 @@ void KalyxHybridConsoleProcessor::cacheRawParameterPointers() noexcept
 
     for (int s = 0; s < 5; ++s)
     {
-        pSlotOrder_[static_cast<std::size_t>(s)]    = apvts_.getRawParameterValue(ParamIDs::slotOrderId(s));
-        pSlotModId_[static_cast<std::size_t>(s)]    = apvts_.getRawParameterValue(ParamIDs::slotModuleId(s));
-        pSlotAutogain_[static_cast<std::size_t>(s)] = apvts_.getRawParameterValue(ParamIDs::slotAutogainId(s));
+        pSlotOrder_[static_cast<std::size_t>(s)]     = apvts_.getRawParameterValue(ParamIDs::slotOrderId(s));
+        pSlotModId_[static_cast<std::size_t>(s)]     = apvts_.getRawParameterValue(ParamIDs::slotModuleId(s));
+        pSlotAutogain_[static_cast<std::size_t>(s)]  = apvts_.getRawParameterValue(ParamIDs::slotAutogainId(s));
+        pSlotExtSc_[static_cast<std::size_t>(s)]     = apvts_.getRawParameterValue(ParamIDs::slotExtScId(s));
+        pSlotLookahead_[static_cast<std::size_t>(s)] = apvts_.getRawParameterValue(ParamIDs::slotLookaheadId(s));
         for (int p = 0; p < 18; ++p)
             pSlotParams_[static_cast<std::size_t>(s)][static_cast<std::size_t>(p)] =
                 apvts_.getRawParameterValue(ParamIDs::slotParamId(s, p + 1));
@@ -336,6 +344,8 @@ void KalyxHybridConsoleProcessor::processSingleSampleBlock(float* left, float* r
                                                            const std::array<int, 5>& slotModIds,
                                                            const std::array<kalyx::core::SlotParamArray, 5>& slotParams,
                                                            const std::array<bool, 5>& slotAutogain,
+                                                           const std::array<bool, 5>& slotExtSc,
+                                                           const std::array<float, 5>& slotLookaheadMs,
                                                            double /*effectiveFs*/) noexcept
 {
     for (int s = 0; s < 5; ++s)
@@ -433,12 +443,17 @@ void KalyxHybridConsoleProcessor::processSingleSampleBlock(float* left, float* r
                 }
                 else
                 {
+                    const bool hasExtBus   = (scLeft != nullptr && scRight != nullptr);
+                    const bool slotUsesExt = slotExtSc[static_cast<std::size_t>(sIdx)] || inP.extSidechain;
+                    const float slotScL    = (slotExtSc[static_cast<std::size_t>(sIdx)] && hasExtBus) ? scLeft[n] : scL;
+                    const float slotScR    = (slotExtSc[static_cast<std::size_t>(sIdx)] && hasExtBus) ? scRight[n] : scR;
                     sGr = slotDsps_[static_cast<std::size_t>(sIdx)].processSample(
-                        procA, procB, scL, scR,
+                        procA, procB, slotScL, slotScR,
                         slotParams[static_cast<std::size_t>(sIdx)],
-                        inP.extSidechain,
+                        slotUsesExt,
                         tolBiasL, tolBiasR, tolFreqL, tolFreqR,
-                        slotAutogain[static_cast<std::size_t>(sIdx)]);
+                        slotAutogain[static_cast<std::size_t>(sIdx)],
+                        slotLookaheadMs[static_cast<std::size_t>(sIdx)]);
                 }
 
                 sampleTotalGr += sGr;
@@ -557,15 +572,36 @@ void KalyxHybridConsoleProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     std::array<int, 5> slotOrder {};
     std::array<int, 5> slotModIds {};
     std::array<bool, 5> slotAutogain {};
+    std::array<bool, 5> slotExtSc {};
+    std::array<float, 5> slotLookaheadMs {};
     std::array<kalyx::core::SlotParamArray, 5> slotParams {};
     const int maxMod = static_cast<int>(kalyx::core::SlotModuleId::Count) - 1;
     for (int s = 0; s < 5; ++s)
     {
-        slotOrder[static_cast<std::size_t>(s)]    = std::clamp(static_cast<int>(std::round(rd(pSlotOrder_[static_cast<std::size_t>(s)]))), 0, 4);
-        slotModIds[static_cast<std::size_t>(s)]   = std::clamp(static_cast<int>(std::round(rd(pSlotModId_[static_cast<std::size_t>(s)]))), 0, maxMod);
-        slotAutogain[static_cast<std::size_t>(s)] = rd(pSlotAutogain_[static_cast<std::size_t>(s)]) > 0.5f;
+        slotOrder[static_cast<std::size_t>(s)]       = std::clamp(static_cast<int>(std::round(rd(pSlotOrder_[static_cast<std::size_t>(s)]))), 0, 4);
+        slotModIds[static_cast<std::size_t>(s)]      = std::clamp(static_cast<int>(std::round(rd(pSlotModId_[static_cast<std::size_t>(s)]))), 0, maxMod);
+        slotAutogain[static_cast<std::size_t>(s)]    = rd(pSlotAutogain_[static_cast<std::size_t>(s)]) > 0.5f;
+        slotExtSc[static_cast<std::size_t>(s)]       = rd(pSlotExtSc_[static_cast<std::size_t>(s)]) > 0.5f;
+        slotLookaheadMs[static_cast<std::size_t>(s)] = std::clamp(rd(pSlotLookahead_[static_cast<std::size_t>(s)]), 0.0f, 10.0f);
         for (int p = 0; p < 18; ++p)
             slotParams[static_cast<std::size_t>(s)][static_cast<std::size_t>(p)] = rd(pSlotParams_[static_cast<std::size_t>(s)][static_cast<std::size_t>(p)]);
+    }
+
+    const double baseFs = currentSampleRate_.load(std::memory_order_relaxed);
+    int totalLaSamples = 0;
+    for (int s = 0; s < 5; ++s)
+    {
+        if (slotLookaheadMs[static_cast<std::size_t>(s)] > 0.01f
+            && kalyx::core::SlotUnitDSP::isDynamicsWithLookahead(slotModIds[static_cast<std::size_t>(s)]))
+        {
+            totalLaSamples += std::clamp(static_cast<int>(std::round(static_cast<double>(slotLookaheadMs[static_cast<std::size_t>(s)]) * 0.001 * baseFs)),
+                                         0, kalyx::core::SlotUnitDSP::kMaxLookaheadSamples - 1);
+        }
+    }
+    if (totalLaSamples != lastReportedLatency_)
+    {
+        lastReportedLatency_ = totalLaSamples;
+        setLatencySamples(totalLaSamples);
     }
 
     const float* scL = nullptr;
@@ -594,10 +630,9 @@ void KalyxHybridConsoleProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     if (outCh == 1 && numSamples <= scScratchBuffer_.getNumSamples())
         std::memcpy(outR, outL, sizeof(float) * static_cast<std::size_t>(numSamples));
 
-    const double baseFs = currentSampleRate_.load(std::memory_order_relaxed);
     if (mastP.oversampling == 0 || outCh < 2)
     {
-        processSingleSampleBlock(outL, outR, scL, scR, numSamples, inP, mastP, slotOrder, slotModIds, slotParams, slotAutogain, baseFs);
+        processSingleSampleBlock(outL, outR, scL, scR, numSamples, inP, mastP, slotOrder, slotModIds, slotParams, slotAutogain, slotExtSc, slotLookaheadMs, baseFs);
     }
     else
     {
@@ -607,7 +642,7 @@ void KalyxHybridConsoleProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         auto upBlock = os->processSamplesUp(baseBlock);
         processSingleSampleBlock(upBlock.getChannelPointer(0), upBlock.getChannelPointer(1),
                                  nullptr, nullptr, static_cast<int>(upBlock.getNumSamples()),
-                                 inP, mastP, slotOrder, slotModIds, slotParams, slotAutogain, baseFs * static_cast<double>(factor));
+                                 inP, mastP, slotOrder, slotModIds, slotParams, slotAutogain, slotExtSc, slotLookaheadMs, baseFs * static_cast<double>(factor));
         os->processSamplesDown(baseBlock);
     }
 }

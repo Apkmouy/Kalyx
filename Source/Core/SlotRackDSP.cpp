@@ -144,6 +144,9 @@ void SlotUnitDSP::reset() noexcept
     colSpecL_.reset(); colSpecR_.reset(); xtalkHpfL_.reset(); xtalkHpfR_.reset();
 
     limEnvDb_ = 0.0; limFastRc_ = 0.0; limSlowRc_ = 0.0;
+    laBufL_.fill(0.0f);
+    laBufR_.fill(0.0f);
+    laWriteIdx_ = 0;
 }
 
 void SlotUnitDSP::notifyModuleSelection(int newModuleId) noexcept
@@ -248,8 +251,37 @@ float SlotUnitDSP::processSample(float& l, float& r,
                                  bool extSidechain,
                                  float tolBiasL, float tolBiasR,
                                  float tolFreqL, float tolFreqR,
-                                 bool autoGainOn) noexcept
+                                 bool autoGainOn,
+                                 float lookaheadMs) noexcept
 {
+    // Écriture continue dans la ligne à retard Look-Ahead (sans clic lors de l'activation)
+    laBufL_[static_cast<std::size_t>(laWriteIdx_)] = l;
+    laBufR_[static_cast<std::size_t>(laWriteIdx_)] = r;
+
+    const int laSamples = (lookaheadMs > 0.01f && isDynamicsWithLookahead(activeModuleId_))
+        ? std::clamp(static_cast<int>(std::round(static_cast<double>(lookaheadMs) * 0.001 * sampleRate_)), 0, kMaxLookaheadSamples - 1)
+        : 0;
+
+    float procScL = scL;
+    float procScR = scR;
+    bool  procExt = extSidechain;
+
+    if (laSamples > 0)
+    {
+        // Le détecteur lit le signal présent (non retardé) ou le SC externe ; l'audio est retardé de laSamples
+        if (!extSidechain)
+        {
+            procScL = l;
+            procScR = r;
+            procExt = true;
+        }
+        const int readIdx = (laWriteIdx_ - laSamples) & (kMaxLookaheadSamples - 1);
+        l = laBufL_[static_cast<std::size_t>(readIdx)];
+        r = laBufR_[static_cast<std::size_t>(readIdx)];
+    }
+
+    laWriteIdx_ = (laWriteIdx_ + 1) & (kMaxLookaheadSamples - 1);
+
     const float refL = l;
     const float refR = r;
     float outGr = 0.0f;
@@ -257,9 +289,9 @@ float SlotUnitDSP::processSample(float& l, float& r,
     if (fadeRemaining_ > 0)
     {
         float oldL = l, oldR = r;
-        const float grOld = processModuleById(previousModuleId_, oldL, oldR, scL, scR, params, extSidechain,
+        const float grOld = processModuleById(previousModuleId_, oldL, oldR, procScL, procScR, params, procExt,
                                               tolBiasL, tolBiasR, tolFreqL, tolFreqR);
-        const float grNew = processModuleById(activeModuleId_, l, r, scL, scR, params, extSidechain,
+        const float grNew = processModuleById(activeModuleId_, l, r, procScL, procScR, params, procExt,
                                               tolBiasL, tolBiasR, tolFreqL, tolFreqR);
         const float alpha = 1.0f - static_cast<float>(fadeRemaining_) / static_cast<float>(fadeTotal_);
         l = (1.0f - alpha) * oldL + alpha * l;
@@ -269,7 +301,7 @@ float SlotUnitDSP::processSample(float& l, float& r,
     }
     else
     {
-        outGr = processModuleById(activeModuleId_, l, r, scL, scR, params, extSidechain,
+        outGr = processModuleById(activeModuleId_, l, r, procScL, procScR, params, procExt,
                                   tolBiasL, tolBiasR, tolFreqL, tolFreqR);
     }
 

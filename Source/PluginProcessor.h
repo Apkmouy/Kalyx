@@ -56,6 +56,18 @@ namespace ParamIDs
         return juce::String("slot") + kLetters[std::clamp(slotIdx, 0, 4)] + "_autogain";
     }
 
+    inline juce::String slotExtScId(int slotIdx)
+    {
+        static constexpr char kLetters[5] = { 'A', 'B', 'C', 'D', 'E' };
+        return juce::String("slot") + kLetters[std::clamp(slotIdx, 0, 4)] + "_ext_sc";
+    }
+
+    inline juce::String slotLookaheadId(int slotIdx)
+    {
+        static constexpr char kLetters[5] = { 'A', 'B', 'C', 'D', 'E' };
+        return juce::String("slot") + kLetters[std::clamp(slotIdx, 0, 4)] + "_lookahead_ms";
+    }
+
     inline juce::String slotOrderId(int visualPos)
     {
         return "slot_order_" + juce::String(std::clamp(visualPos, 0, 4));
@@ -170,6 +182,8 @@ private:
                                   const std::array<int, 5>& slotModIds,
                                   const std::array<kalyx::core::SlotParamArray, 5>& slotParams,
                                   const std::array<bool, 5>& slotAutogain,
+                                  const std::array<bool, 5>& slotExtSc,
+                                  const std::array<float, 5>& slotLookaheadMs,
                                   double effectiveFs) noexcept;
     void pushFFTSample(float sample) noexcept;
     void pushPreFFTSample(float sample) noexcept;
@@ -212,7 +226,10 @@ private:
     std::array<std::atomic<float>*, 5> pSlotOrder_ {};
     std::array<std::atomic<float>*, 5> pSlotModId_ {};
     std::array<std::atomic<float>*, 5> pSlotAutogain_ {};
+    std::array<std::atomic<float>*, 5> pSlotExtSc_ {};
+    std::array<std::atomic<float>*, 5> pSlotLookahead_ {};
     std::array<std::array<std::atomic<float>*, 18>, 5> pSlotParams_ {};
+    int lastReportedLatency_ { 0 };
 
     // Télémétrie atomique Audio -> GUI (300 ms IEC 60268-17 + GR cumulée)
     std::atomic<float> mInPeakL_   { -100.0f }, mInPeakR_   { -100.0f };

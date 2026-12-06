@@ -87,14 +87,52 @@ ModuleSlotView::ModuleSlotView(KalyxHybridConsoleProcessor& proc, int slotIndex)
                      "AG", KalyxTheme::getAccent(theme_), theme_ == kalyx::core::ChassisTheme::Day,
                      "Per-Slot Auto-Gain (+/-18 dB max, freezes below -60 dBFS, returns to 0 dB after 2s silence)");
 
-    setupKalyxToggle(*this, extScBtn_, extScAtt_, processor_.getAPVTS(), ParamIDs::inExtSc,
+    setupKalyxToggle(*this, extScBtn_, extScAtt_, processor_.getAPVTS(), ParamIDs::slotExtScId(slotIndex_),
                      "EXT SC", KalyxTheme::kalyxRoyalBlueGlow, theme_ == kalyx::core::ChassisTheme::Day,
-                     "Use External Sidechain Bus (Inputs 3-4) for Dynamics detection");
+                     "Independent External Sidechain Bus (Inputs 3-4) for this slot only");
     setupKalyxToggle(*this, scListenBtn_, scListenAtt_, processor_.getAPVTS(), ParamIDs::inScListen,
-                     "SC LISTEN", KalyxTheme::kalyxAubergine, theme_ == kalyx::core::ChassisTheme::Day,
+                     "SC MON", KalyxTheme::kalyxAubergine, theme_ == kalyx::core::ChassisTheme::Day,
                      "Audition External Sidechain Bus (Inputs 3-4) on Main Output");
 
+    lookaheadBtn_.setTooltip("Compressor Look-Ahead (0, 1, 2, 5, 10 ms) — automatic DAW PDC");
+    lookaheadBtn_.onClick = [this]()
+    {
+        if (lookaheadAtt_ == nullptr) return;
+        float nextMs = 0.0f;
+        if (currentLookaheadMs_ < 0.5f)      nextMs = 1.0f;
+        else if (currentLookaheadMs_ < 1.5f) nextMs = 2.0f;
+        else if (currentLookaheadMs_ < 3.5f) nextMs = 5.0f;
+        else if (currentLookaheadMs_ < 7.5f) nextMs = 10.0f;
+        else                                 nextMs = 0.0f;
+        lookaheadAtt_->setValueAsCompleteGesture(nextMs);
+    };
+    addAndMakeVisible(lookaheadBtn_);
+    if (auto* laParam = processor_.getAPVTS().getParameter(ParamIDs::slotLookaheadId(slotIndex_)))
+    {
+        lookaheadAtt_ = std::make_unique<juce::ParameterAttachment>(*laParam, [this](float v)
+        {
+            currentLookaheadMs_ = v;
+            updateLookaheadButton();
+        });
+        lookaheadAtt_->sendInitialUpdate();
+    }
+
     syncModuleFromAPVTS();
+}
+
+void ModuleSlotView::updateLookaheadButton()
+{
+    const bool active = currentLookaheadMs_ > 0.05f;
+    if (!active)
+        lookaheadBtn_.setButtonText("LA OFF");
+    else
+        lookaheadBtn_.setButtonText("LA " + juce::String(currentLookaheadMs_, (std::abs(currentLookaheadMs_ - std::round(currentLookaheadMs_)) > 0.05f) ? 1 : 0) + "ms");
+
+    lookaheadBtn_.setColour(juce::TextButton::buttonColourId,
+                            active ? KalyxTheme::kalyxRoyalBlueGlow : KalyxTheme::getControlIdleBg(theme_));
+    lookaheadBtn_.setColour(juce::TextButton::textColourOffId,
+                            active ? juce::Colours::white : KalyxTheme::getTextPrimary(theme_));
+    lookaheadBtn_.repaint();
 }
 
 void ModuleSlotView::showCategorizedModuleMenu()
@@ -172,6 +210,7 @@ void ModuleSlotView::setChassisTheme(kalyx::core::ChassisTheme t)
     agBtn_.getProperties().set("kalyxDarkText", darkTxt);
     extScBtn_.getProperties().set("kalyxDarkText", darkTxt);
     scListenBtn_.getProperties().set("kalyxDarkText", darkTxt);
+    updateLookaheadButton();
 
     for (auto& r : rotaries_)
         r->setThemeColours(r->arcColour, capCol, darkTxt);
@@ -1277,18 +1316,19 @@ void ModuleSlotView::resized()
     ledMeterRect_ = {};
     peakLedRect_  = {};
 
-    const bool isDynWithExtSc = (mod == Mod::SSL4000Comp || mod == Mod::API2500Comp || mod == Mod::Neve5254Comp
-                              || mod == Mod::PrecisionLimiter || mod == Mod::UA1176Comp || mod == Mod::LA2AComp
-                              || mod == Mod::DistressorComp || mod == Mod::FairchildComp);
+    const bool isDynWithExtSc = kalyx::core::SlotUnitDSP::isDynamicsWithLookahead(currentModuleId_);
     extScBtn_.setVisible(isDynWithExtSc);
     scListenBtn_.setVisible(isDynWithExtSc);
+    lookaheadBtn_.setVisible(isDynWithExtSc);
     int contentTop = static_cast<int>(headerH);
     if (isDynWithExtSc)
     {
-        const float hw  = (innerW - 4.0f * uiScale_) * 0.5f;
+        const float gap = 3.0f * uiScale_;
+        const float bw  = (innerW - 2.0f * gap) / 3.0f;
         const float scH = 19.0f * uiScale_;
-        extScBtn_.setBounds(static_cast<int>(pad), static_cast<int>(y), static_cast<int>(hw), static_cast<int>(scH));
-        scListenBtn_.setBounds(static_cast<int>(pad + hw + 4.0f * uiScale_), static_cast<int>(y), static_cast<int>(hw), static_cast<int>(scH));
+        extScBtn_.setBounds(static_cast<int>(pad), static_cast<int>(y), static_cast<int>(bw), static_cast<int>(scH));
+        scListenBtn_.setBounds(static_cast<int>(pad + bw + gap), static_cast<int>(y), static_cast<int>(bw), static_cast<int>(scH));
+        lookaheadBtn_.setBounds(static_cast<int>(pad + 2.0f * (bw + gap)), static_cast<int>(y), static_cast<int>(bw), static_cast<int>(scH));
         y += scH + 3.0f * uiScale_;
         contentTop = static_cast<int>(y);
     }

@@ -54,6 +54,18 @@ public:
 
     void notifyModuleSelection(int newModuleId) noexcept;
 
+    static constexpr int kMaxLookaheadSamples = 2048; // > 10 ms @ 192 kHz (power of 2)
+
+    [[nodiscard]] static constexpr bool isDynamicsWithLookahead(int modId) noexcept
+    {
+        const auto m = static_cast<SlotModuleId>(modId);
+        return m == SlotModuleId::SSL4000Comp || m == SlotModuleId::API2500Comp
+            || m == SlotModuleId::Neve5254Comp || m == SlotModuleId::PrecisionLimiter
+            || m == SlotModuleId::UA1176Comp || m == SlotModuleId::LA2AComp
+            || m == SlotModuleId::DistressorComp || m == SlotModuleId::FairchildComp
+            || m == SlotModuleId::UtilityGateDeEsser;
+    }
+
     /**
      * Traite un échantillon stéréo dans ce slot et retourne la réduction de gain (dB >= 0) produite.
      */
@@ -63,7 +75,8 @@ public:
                                       bool extSidechain,
                                       float tolBiasL, float tolBiasR,
                                       float tolFreqL, float tolFreqR,
-                                      bool autoGainOn = false) noexcept;
+                                      bool autoGainOn = false,
+                                      float lookaheadMs = 0.0f) noexcept;
 
     [[nodiscard]] float processSample2U(float& l, float& r,
                                         const SlotParamArray2U& params2U,
@@ -112,6 +125,11 @@ private:
     int previousModuleId_ { static_cast<int>(SlotModuleId::EmptyBypass) };
     int fadeRemaining_    { 0 };
     int fadeTotal_        { 1 };
+
+    // Ring buffer Look-Ahead pré-alloué (0..10 ms, zéro allocation dans processBlock)
+    std::array<float, kMaxLookaheadSamples> laBufL_ {};
+    std::array<float, kMaxLookaheadSamples> laBufR_ {};
+    int laWriteIdx_ { 0 };
 
     // État Preamp de slot
     InputStripDSP slotPreampDsp_;
